@@ -147,6 +147,12 @@ legacy2mcp inspect --config examples/swift_mt/config.template.yaml
 
 The adapter's tests use made-up messages, not a real SWIFT system.
 
+## Windows COM
+
+| File | What it shows |
+|------|---------------|
+| [`com/config.template.yaml`](com/config.template.yaml) | **Production-shaped template**: allowlisted members of two COM objects, one with a type library and one described in the config, a write that stays hidden, and audit logging. Needs Windows and your own ProgIDs. |
+
 ## File drops (SFTP / FTP)
 
 | File | What it shows |

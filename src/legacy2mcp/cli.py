@@ -122,6 +122,13 @@ def _print_soap_operation_reports(app: Legacy2McpApp) -> None:
                     f"{', '.join(generate._comment_text(n) for n in names)}",
                     file=sys.stderr,
                 )
+        for name, notes in report["attribute_notes"].items():
+            for note in notes:
+                print(
+                    f"  warning: operation '{generate._comment_text(name)}': "
+                    f"{generate._comment_text(note)}.",
+                    file=sys.stderr,
+                )
         for name in report["unmatched_include_operations"]:
             print(
                 f"  warning: include_operations name '{generate._comment_text(name)}' "
@@ -813,25 +820,32 @@ def _warn_if_git_unignored(auth_path: Path) -> None:
 
 def _introspect_soap_operations(
     wsdl_url: str, auth_file_path: str | None
-) -> list[str] | None:
+) -> tuple[list[str] | None, list[str]]:
     """Operation names from a user-supplied WSDL, so `init` can pre-fill
-    the allowlist (#241). Only ever called for a WSDL the user named
-    directly -- a URL found by scanning a repo is not fetched. Returns
-    None (with a warning) when the WSDL cannot be read; the generated
-    config then falls back to the heuristic policy."""
+    the allowlist (#241), and TODOs for XML attributes that can't be sent.
+    Only ever called for a WSDL the user named directly -- a URL found by
+    scanning a repo is not fetched. The names are None (with a warning) when
+    the WSDL cannot be read; the generated config then falls back to the
+    heuristic policy."""
     settings: dict = {"wsdl_url": wsdl_url, "timeout_seconds": 10.0}
     if auth_file_path is not None:
         settings["auth"] = {"type": "oauth2", "file": auth_file_path}
     adapter = SoapAdapter("legacy", SoapAdapterSettings.model_validate(settings))
     try:
-        return adapter.operation_names()
+        names = adapter.operation_names()
+        todos = [
+            f"SOAP operation '{generate._comment_text(name)}': {generate._comment_text(note)}."
+            for name, notes in adapter.attribute_notes().items()
+            for note in notes
+        ]
+        return names, todos
     except Exception as exc:
         print(
             f"warning: could not list operations from the WSDL ({exc}); "
             "the generated config will not have a pre-filled allowlist.",
             file=sys.stderr,
         )
-        return None
+        return None, []
     finally:
         adapter.close()
 
@@ -1007,11 +1021,12 @@ def _cmd_init(args: argparse.Namespace) -> None:
     spreadsheet_tools: list[str] = []
     try:
         if kind == "wsdl":
-            operations = _introspect_soap_operations(value, auth_file_path)
+            operations, attribute_todos = _introspect_soap_operations(value, auth_file_path)
             config, todos = classify.build_config(
                 ScanResult(soap=SoapFinding(wsdl_url=value, file="user-provided WSDL URL")),
                 soap_operations=operations,
             )
+            todos.extend(attribute_todos)
             if auth_file_path is not None:
                 config["adapters"][0]["config"]["auth"] = {
                     "type": "oauth2",

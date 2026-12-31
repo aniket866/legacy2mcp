@@ -73,8 +73,8 @@ def test_server_action_tool_proposals_keep_the_action_identity(tmp_path):
 
     tools = {t.name: t for t in run_analysis(tmp_path).tools}
     assert sorted(tools) == ["add_item", "checkout", "list_items"]
-    assert tools["add_item"].description == "POST server action addItem."
-    assert tools["list_items"].description == "POST server action listItems."
+    assert tools["add_item"].description == "POST server action addItem. Changes database."
+    assert tools["list_items"].description == "POST server action listItems. Reads database."
     for tool in tools.values():
         assert not tool.include, "a server action has no URL to wire"
         assert not tool.exposable

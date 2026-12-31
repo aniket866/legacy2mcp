@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **`analyze` reads saved Access queries** (#70). When VBA code runs a query by
+  its name (`DoCmd.OpenQuery "Clear orders"`) and the query is in the repository,
+  the flow now shows what it reads or changes instead of "its effects are not
+  visible here". Reads `SaveAsText` exports and `queries/*.sql`. A query that
+  isn't there, or that code gives SQL that can't be read, stays an effect to review.
+
+- **Windows COM adapter (`type: com`)** (#120). One typed tool per allowlisted
+  method or property of a local COM object, with parameter types from its type
+  library. Methods and properties with parameters are writes unless marked
+  `read_only: true`, and a property read can't run a method. The objects live in
+  a helper process that is stopped when a call hangs, and it can use a 32-bit
+  Python for 32-bit components.
+
+- **IBM i XMLSERVICE adapter (`type: ibmi`)** (#104). Exposes explicitly
+  allowlisted typed programs and service-program procedures over the XMLSERVICE
+  CGI endpoint. Calls are write-hidden by default, streamed responses are
+  bounded, and uncertain POST outcomes are never retried.
+
+- **A refused tool call now leaves an audit line** (#514). Calling a tool that the
+  caller's role may not use, that the write gate or a pattern hides, or that
+  doesn't exist writes one `tool_call_denied` line with the tool name, the
+  identity and a `reason` (`role` or `not_served`), without the arguments. The
+  caller still gets the same `Unknown tool` answer.
+
+### Fixed
+- **Audit write failures now return MCP errors** (#484, #674). A start-log failure
+  blocks the backend call and keeps the generic audit-write error. If a backend
+  call succeeded but its success audit record could not be written, the caller is
+  told the call ran and not to retry it.
+- **SOAP tools can send XML attributes** (#572). A type's attributes, such as the
+  currency of an amount, are now properties of the tool schema, so an operation
+  with a required one can be called. An attribute that shares its name with an
+  element is `attr__<name>`. Required `fixed` attributes are sent automatically,
+  and `anyAttribute` stays closed. `inspect` and `init` say when an attribute's
+  name can't be a tool argument. See [docs/adapters/soap.md](docs/adapters/soap.md).
+- **File drop timeouts**: a call now stops waiting for the server at
+  `timeout_seconds`, not before it when the system clock is set forward or an SFTP
+  handshake takes over 15 s, and not long after it when a server goes silent on
+  Windows.
+- **`analyze` finds a SQL write after a query or `USE` with no semicolon**:
+  `SELECT 1`, then `DELETE FROM orders` on the next line, was reported as a read,
+  so its tool could be selected by default. An `EXEC` after a query is now
+  unknown, not a read. A line break written as `\n` in a JavaScript, Java, Kotlin,
+  Go or Perl string no longer hides the statement after it.
+- **`init` and `analyze` read FastAPI path converters** (#571). In
+  `/files/{file_path:path}` the parameter was taken for a query parameter, so
+  every call failed. In `init`, `{order_id:int}` and `{ratio:float}` also set
+  the parameter's type.
+- **The REST adapter refuses a path parameter with a `..` segment**, such as
+  `../secret`, not only the value `..` itself. A `{file_path:path}` route would
+  have received it decoded.
+- **Keyword-form SQL in Python calls now rates a `DELETE` as high risk** (#566).
+  `cur.execute(sql=...)`, `query=...` and `operation=...` parse the statement
+  like positional calls, and keyword-form redis, HTTP and file calls keep their
+  target detail.
+
 ## [0.17.0] - 2026-12-30
 
 ### Added

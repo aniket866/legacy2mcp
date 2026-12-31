@@ -41,6 +41,7 @@ from legacy2mcp.adapters.cassandra.settings import (
     CassandraAdapterSettings,
     CassandraTableSettings,
 )
+from legacy2mcp.adapters.com.settings import ComAdapterSettings
 from legacy2mcp.adapters.corba.settings import CorbaAdapterSettings
 from legacy2mcp.adapters.db.settings import (
     PROCEDURE_NAME_PATTERN,
@@ -97,6 +98,7 @@ from legacy2mcp.adapters.hl7.settings import (
     hl7_unsafe_character,
     is_hl7_segment_name,
 )
+from legacy2mcp.adapters.ibmi.settings import IbmiAdapterSettings
 from legacy2mcp.adapters.ims.settings import (
     _IMS_FIELD_NAME,
     _IMS_ID,
@@ -270,6 +272,7 @@ class AdapterConfig(BaseModel):
         "sap_rfc",
         "rmi",
         "corba",
+        "com",
         "graphql",
         "elasticsearch",
         "redis",
@@ -292,6 +295,7 @@ class AdapterConfig(BaseModel):
         "pdf",
         "google_sheets",
         "ims",
+        "ibmi",
     ]
     enabled: bool = True
     config: dict[str, Any] = Field(default_factory=dict)
@@ -311,12 +315,19 @@ class AdapterConfig(BaseModel):
             self.rmi_settings()
         if self.type == "corba":
             self.corba_settings()
+        if self.type == "com":
+            self.com_settings()
         return self
 
     def corba_settings(self) -> CorbaAdapterSettings:
         if self.type != "corba":
             raise ValueError(f"Adapter '{self.id}' is not CORBA.")
         return CorbaAdapterSettings.model_validate(self.config)
+
+    def com_settings(self) -> ComAdapterSettings:
+        if self.type != "com":
+            raise ValueError(f"Adapter '{self.id}' is type '{self.type}', not 'com'.")
+        return ComAdapterSettings.model_validate(self.config)
 
     def rmi_settings(self) -> RmiAdapterSettings:
         if self.type != "rmi":
@@ -457,6 +468,11 @@ class AdapterConfig(BaseModel):
         if self.type != "ims":
             raise ValueError(f"Adapter '{self.id}' is type '{self.type}', not 'ims'.")
         return ImsAdapterSettings.model_validate(self.config)
+
+    def ibmi_settings(self) -> IbmiAdapterSettings:
+        if self.type != "ibmi":
+            raise ValueError(f"Adapter '{self.id}' is type '{self.type}', not 'ibmi'.")
+        return IbmiAdapterSettings.model_validate(self.config)
 
 
 class AuditConfig(BaseModel):

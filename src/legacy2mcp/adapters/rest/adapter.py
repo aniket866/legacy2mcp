@@ -273,8 +273,12 @@ class RestAdapter(BaseAdapter):
 
         path = endpoint.path
         for key, value in by_location["path"].items():
-            if str(value) in ("", ".", ".."):
-                raise AdapterError(f"Invalid path parameter '{key}' for tool '{tool_name}': value must not be empty, '.' or '..'.")
+            # A `{file:path}` route gets the "/" in the value back, so check every segment.
+            if str(value) in ("", ".") or ".." in re.split(r"[/\\]", str(value)):
+                raise AdapterError(
+                    f"Invalid path parameter '{key}' for tool '{tool_name}': "
+                    "value must not be empty or '.', or have a '..' segment."
+                )
         try:
             # Keep each value inside its own path segment (no extra "/", "?" or "#").
             path = path.format(**{k: quote(str(_url_value(v)), safe="") for k, v in by_location["path"].items()})

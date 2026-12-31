@@ -197,7 +197,11 @@ load -- only what's in the page's static HTML.
    timestamp, and success/failure are written as one JSON
    line per event to the path in `security.audit.path`. Good enough to
    answer "who called what, with what arguments, and did it succeed"
-   during an incident review.
+   during an incident review. A call the server refuses with
+   `Unknown tool` gets one `tool_call_denied` line instead, with `tool`
+   (the name, cut after 200 characters), `identity`, `reason` (see
+   [Tool authorization](#tool-authorization)) and `timestamp`. The
+   arguments of a refused call are never logged.
 4. **Credentials never live in the config file.** Basic auth passwords
    are read from an environment variable named in `password_env`, and OAuth2
    credentials are read from `auth.json` (or `client_secret_env`), never written into YAML.
@@ -294,7 +298,11 @@ allow/deny glob patterns, for every caller or per role (see
 - **A hidden tool looks like a missing one.** It is left out of
   `tools/list` and `describe_capabilities`, and calling it answers
   `Unknown tool`, word for word the error for a tool that doesn't exist,
-  so a caller can't learn it is there.
+  so a caller can't learn it is there. The audit log does record the
+  attempt, as a `tool_call_denied` line whose `reason` is `role` for a tool
+  the caller's role may not use, or `not_served` for any other name. The
+  server never registers a tool hidden by the write gate or the allow/deny
+  patterns, so it can't tell a call to one from a mistyped name.
 - **The caller's role picks its tools.** Over stdio the role is
   `authorization.stdio_role`, over HTTP the role whose token the request
   carried. It is resolved per request from that request, never from a
@@ -346,7 +354,7 @@ allow/deny glob patterns, for every caller or per role (see
 - **The optional LLM-assist step sends only already-detected, ambiguous fragments — never your repo.** It only runs on the GitHub/source-code path of `legacy2mcp init`, only if you provide an API key, and only sends the specific route names/paths/params the static scan already flagged as ambiguous, not a dump of your source. Skip it entirely with `--scan-only`.
 - **`legacy2mcp discover` reads local files, except `--stored-procs` and `--webpage-url`.** Postman, OpenAPI, HAR, queue and `--html-file` sources never touch the network — they read a file you passed. `--stored-procs` connects to the DSN in the env var you named, the same way the `db` adapter does, only to read the procedure/function catalog. `--webpage-url` fetches the URL you passed and same-site pages linked from it, following HTTP redirects. No raw secret or sampled value is ever written into the resulting `contract.yaml` — see [docs/security.md](security.md).
 - **Secrets never live in `config.yaml`.** Passwords, DSNs, broker URLs, MQ user names and passwords, key repository paths and API tokens are all referenced by environment-variable name (`password_env`, `dsn_env`, `url_env`, `token_env`, `user_env`, `ssl_key_repository_env`) and read at runtime — the YAML stays safe to commit. Fresh analysis artifacts, derived tool descriptions, and AI request structure omit userinfo taken from recorded absolute URL effect details. Source-code scan YAML and HTML also omit userinfo from detected absolute SOAP WSDL URLs. This does not remove secrets from URL paths, queries, or fragments, nor does it repair older files. Only a URL at the start of a recorded string is cleaned; a URL that follows other text in the same string is left unchanged.
-- **The audit log stays local and is not encrypted at rest.** Every tool call is appended as one JSON line to `security.audit.path`. Arguments are logged as-is, except those a tool marks sensitive (the HL7 adapter does, by default; see [HL7 adapter](adapters/hl7.md#hl7-v2-mllp-adapter)).
+- **The audit log stays local and is not encrypted at rest.** Every tool call is appended as one JSON line to `security.audit.path`. Arguments are logged as-is, except those a tool marks sensitive (the HL7 adapter does, by default; see [HL7 adapter](adapters/hl7.md#hl7-v2-mllp-adapter)). A call refused with `Unknown tool` is logged without its arguments.
 
 ## Reporting a vulnerability
 

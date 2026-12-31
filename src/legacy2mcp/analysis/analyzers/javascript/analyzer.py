@@ -119,6 +119,21 @@ _SQL_ONLY_CALLS = {"query", "none", "oneOrNone", "manyOrNone"}
 _SQL_RUN_CALLS = {"run", "exec", "prepare", "raw"}
 _DB_HANDLE_RE = re.compile(r"(?:db|database|conn|connection|knex|sqlite3?)$", re.IGNORECASE)
 _NOT_SQL_ARGS = _FUNCTION_TYPES | {"object", "array", "number"}
+# Query builders: Drizzle's db.delete(orders), Knex's trx("orders").del(), Kysely's
+# db.deleteFrom("orders") and Supabase's supabase.from("orders").delete()
+_BUILDER_HANDLE_RE = re.compile(
+    r"(?:db|database|knex|trx|tx|transaction|supabase\w*|\w+(?:Db|DB|Database|Knex|Trx|Tx|Supabase))"
+)
+_BUILDER_WRITE = {
+    "insert", "update", "upsert", "delete", "del", "truncate", "increment", "decrement",
+    "insertInto", "replaceInto", "updateTable", "deleteFrom", "mergeInto",
+}
+_BUILDER_READ = {"select", "selectDistinct", "selectDistinctOn", "selectFrom"}
+_KNEX_READ = _BUILDER_READ | {"where", "first", "pluck"}
+_BUILDER_TABLE = {"from", "into", "table"}
+_BUILDER_NAMES_TABLE = {"insertInto", "replaceInto", "updateTable", "deleteFrom", "mergeInto", "selectFrom"}
+_DRIZZLE_NEXT = {"values", "set", "where", "returning"}
+_BUILDER_START = _BUILDER_WRITE | _BUILDER_READ | _BUILDER_TABLE | {"with", "withSchema"}
 _PRISMA_RAW = {"$queryRaw", "$executeRaw", "$queryRawUnsafe", "$executeRawUnsafe"}
 
 
@@ -325,6 +340,70 @@ def _js_process_effect(segs: list[str], args: list) -> tuple[str, str] | None:
     return last, " ".join(parts)[:120]
 
 
+def _call_chain(call) -> list[tuple[str, list | None]]:
+    """`db.from("t").del()` as [("db", None), ("from", [args]), ("del", [])]: each name
+    with its arguments, or None when it isn't called. Empty when it starts with something else."""
+    chain = []
+    node, args = call, None
+    while node is not None:
+        if node.type == "call_expression":
+            args = _args(node)
+            node = node.child_by_field_name("function")
+        elif node.type == "member_expression":
+            chain.append((_text(node.child_by_field_name("property")), args))
+            args = None
+            node = node.child_by_field_name("object")
+        elif node.type in ("identifier", "this"):
+            chain.append((_text(node), args))
+            return chain[::-1]
+        elif node.type in ("await_expression", "parenthesized_expression", "non_null_expression",
+                           "instantiation_expression") and node.named_children:
+            node = node.named_children[0]
+        else:
+            return []
+    return []
+
+
+def _table_arg(args: list | None) -> str:
+    """The table a query builder is given: "orders as o", orders or schema.orders."""
+    if not args:
+        return ""
+    if args[0].type == "member_expression":
+        return _text(args[0].child_by_field_name("property"))
+    text = _text(args[0]) if args[0].type == "identifier" else _string_value(args[0]) or ""
+    return text.split()[0] if text.strip() else ""
+
+
+def _query_builder_effect(call, qualified: str) -> tuple[str, str, str] | None:
+    """(op, table, verb) of a query built with Drizzle, Knex, Kysely or Supabase. The write can
+    be anywhere in the chain: knex("orders").del().where({ id })."""
+    chain = _call_chain(call)
+    imported = qualified.split(".")[0] in {"knex()", "db()"}  # const q = require("knex")(config)
+    at = next((i for i, (name, _) in enumerate(chain)
+               if _BUILDER_HANDLE_RE.fullmatch(name) or (i == 0 and imported)), None)
+    if at is None:
+        return None
+    handle_args = chain[at][1]
+    steps = chain[at + 1:]
+    reads = _KNEX_READ if handle_args else _BUILDER_READ
+    if not handle_args and (not steps or steps[0][1] is None or steps[0][0] not in _BUILDER_START):
+        return None  # db.collection("orders"), tx.order.delete(), db.query("...")
+    calls = [(name, args) for name, args in steps if args is not None]
+    verb, args = next((c for c in calls if c[0] in _BUILDER_WRITE), (None, None))
+    op = "write"
+    if verb is None:
+        verb, args = next((c for c in calls if c[0] in reads), (None, None))
+        op = "read"
+    if verb is None:
+        return None
+    named = next((a for name, a in calls if name in _BUILDER_TABLE), None)
+    # db.insert(orders).values(row) names the table, but db.insert(row) alone may be any library
+    if verb not in _BUILDER_NAMES_TABLE and not any(name in _DRIZZLE_NEXT for name, _ in calls):
+        args = None
+    table = _table_arg(handle_args or named or (args if verb not in _BUILDER_READ - _BUILDER_NAMES_TABLE else None))
+    return op, table, "delete" if verb == "deleteFrom" else verb
+
+
 def classify_js_call(call, name: str, qualified: str) -> SideEffect | None:
     segs = [s.rstrip("()[]") for s in qualified.split(".")]
     last = segs[-1]
@@ -391,6 +470,11 @@ def classify_js_call(call, name: str, qualified: str) -> SideEffect | None:
             return effect("db", parsed[0], parsed[1], verb=parsed[2])
         return effect("db", "read" if "query" in last else "write")
 
+    # Before raw SQL, as a built query can also end in .execute() or .all()
+    built = _query_builder_effect(call, qualified)
+    if built:
+        return effect("db", built[0], built[1], verb=built[2])
+
     # Raw SQL: pool.query("SELECT ..."), db.execute(`UPDATE ...`), sql`DELETE ...`
     if tagged is not None:
         parsed = sql_effect(tagged) if orig[-1].lower() == "sql" else None
@@ -406,13 +490,6 @@ def classify_js_call(call, name: str, qualified: str) -> SideEffect | None:
                 and args[0].type not in _NOT_SQL_ARGS \
                 and any(len(s) > 1 and _DB_HANDLE_RE.search(s[-2]) for s in (orig, segs)):
             return effect("db", "unknown")
-
-    # Knex: knex("orders").insert(...)
-    if root in {"knex", "db"} and len(segs) >= 2 and segs[0] and "()" in qualified.split(".")[0]:
-        if last in {"insert", "update", "del", "delete", "truncate"}:
-            return effect("db", "write")
-        if last in {"select", "where", "first", "pluck"}:
-            return effect("db", "read")
 
     # Mongoose / Sequelize / TypeORM: Order.find(...), Order.create(...) -- judged
     # on the name as written, since `Order` usually resolves to a module path.

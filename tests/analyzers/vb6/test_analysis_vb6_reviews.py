@@ -512,3 +512,12 @@ def test_a_long_sql_text_is_read_quickly(text):
 def test_the_worst_statement_counts_after_many_others():
     assert _sql_text("SELECT 1 " + "update a set q = 1 " * 500 + "delete from b", True) == ("write", "b", "DELETE")
     assert _sql_text("SELECT 1 " + "exec p " * 500 + "update a set q = 1", True)[0] == "write"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT 1\nEXEC p @d = 1 delete from b",
+    "SELECT 1 EXEC p 30 delete from b",
+    "SELECT 1\nUPDATE a SET q = 1 delete from b",
+])
+def test_a_delete_after_a_query_and_another_statement_is_the_one_reported(sql):
+    assert _sql_text(sql, True) == ("write", "b", "DELETE")

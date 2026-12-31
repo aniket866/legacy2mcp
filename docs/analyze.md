@@ -384,6 +384,12 @@ the report as a map to review, not a proof. Python, JS/TS, Java, Kotlin, Scala, 
 ColdFusion, Classic ASP, VB.NET, VB6/VBA, PL/SQL and T-SQL are currently supported;
 other languages are on the [roadmap](roadmap.md).
 
+In JavaScript and TypeScript, queries built with Drizzle, Knex, Kysely and
+Supabase are recognized by the name of the handle: `db`, `database`, `knex`,
+`trx`, `tx`, `transaction`, `supabase`, or a name that ends in one of these
+(`ordersDb`). A Knex instance created in the same file can have any name.
+Knex's `knex.schema` and Supabase's `rpc()` and `storage` are not covered.
+
 PL/SQL analysis is deliberately limited to common static patterns.
 It is not a complete Oracle grammar or a runtime security audit.
 Overloaded and nested routine declarations are not supported.
@@ -896,7 +902,8 @@ unterminated string or missing `End Sub`/`End Class` is marked with
 not valid UTF-8 are decoded as Windows-1252, like CFML.
 
 VB6 and VBA are read from exported source: `.bas`, `.cls` and `.frm` files,
-including Access forms and reports saved with `SaveAsText`. Code inside an
+including Access forms and reports saved with `SaveAsText`, and saved Access
+queries (`.bas`, `.qdef`, `.qry` or `queries/*.sql`, see below). Code inside an
 `.xlsm`, `.accdb` or `.docm` has to be exported first (in the VBA editor:
 File > Export File). Files of other languages that use the same extensions,
 such as Apex or LaTeX classes and other BASICs, are skipped. Nothing is run and
@@ -912,8 +919,8 @@ listed, and so is code with an effect that no entry point leads to.
 
 **What can't be seen is never read-only.** A call to a procedure or object that
 isn't in the project, `CallByName`, `Eval`, a DLL function that isn't known to be
-harmless, a saved Access query and code that can't be parsed are reported as
-effects to review. A call goes to the same module first, then to a public
+harmless, a saved Access query that isn't in the repository and code that can't
+be parsed are reported as effects to review. A call goes to the same module first, then to a public
 procedure. If a repository holds several projects, the nearest module of that
 name is meant; with two equally near ones the call stays unresolved and both are
 followed.
@@ -927,8 +934,33 @@ A field that is assigned (`rs!Total = 1`) counts as a write even without `Update
 because ADO saves it when the record changes. Connection strings, passwords and
 the path of a URL are not put in the report.
 
+**Saved Access queries.** `DoCmd.OpenQuery "Clear orders"` gives only a name. If
+the query is in the repository, it is shown as a step of its own with the tables
+it reads or changes. Two formats are read: what `SaveAsText` writes (`.bas`,
+`.qdef`, `.qry`), and plain SQL in a folder `queries` that has VBA code next to
+it, as current versions of the
+[Version Control Add-in](https://github.com/joyfullservice/msaccess-vcs-addin)
+write it. If a query is there in both, the first one is read. A `.sql` file with
+T-SQL or PL/SQL is read as that language, unless the add-in's `.json` file next to
+it says that it is a query; a file that creates a procedure always is. Names
+ignore case, and a query of the same database (the folder that `queries` is in)
+comes first.
+Queries and public VBA functions that a query uses are followed too. The result of
+running one (`OpenQuery`, `Execute`) stays "unknown", or gets worse, when the file isn't enough to tell: code sets the
+query's SQL to something else or loads another query under its name, it runs a
+stored procedure on a server or a function that isn't in the repository, the call
+goes through ADO, it can go to another database (`OpenDatabase`, or a second
+Access), or the only query of that name belongs to another database in the
+repository. If the code opens other databases anywhere, a query counts as its own
+only where the procedure itself shows it, as in `Set db = CurrentDb`.
+
+The file can be older than the query in the real database; that can't be seen. An
+import tool in the project that loads objects of any type from text files
+(`LoadFromText` without `acQuery` itself as the type) is taken to load these same
+files.
+
 **Not followed.** User controls (`.ctl`), project files (`.vbp`), the contents of
-saved queries and macros, forms bound to a table, printing, and events that start
+macros, forms bound to a table or query, printing, and events that start
 because code sets a control or a cell. Formatting, protecting or closing a
 document without saving it isn't counted. Some things look harmless and are not
 reported when the object or module they belong to isn't in the project: setting or

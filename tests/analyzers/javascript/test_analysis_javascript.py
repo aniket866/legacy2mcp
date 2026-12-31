@@ -198,6 +198,91 @@ def test_calls_that_only_look_like_raw_sql_have_no_sql_effect(call):
     assert not [e for e in _func(result, "f").side_effects if e.op != "read"]
 
 
+@pytest.mark.parametrize("call, verb", [
+    # Drizzle
+    ("db.delete(schema.orders).where(eq(orders.id, id)).returning()", "delete"),
+    ("db.delete(orders).where(eq(orders.id, id)).execute()", "delete"),
+    ("db.insert(orders).values(row)", "insert"),
+    ("db.update(orders).set(row).where(eq(orders.id, id))", "update"),
+    ("db.with(old).delete(orders).where(eq(orders.id, id))", "delete"),
+    ("this.db.delete(orders).returning()", "delete"),
+    # Knex, with the write before or after the filter
+    ('knex("orders").where({ id }).del()', "del"),
+    ('knex("orders").del().where({ id })', "del"),
+    ('knex("orders as o").update(row).where({ id })', "update"),
+    ('knex("orders").where({ id }).increment("views", 1)', "increment"),
+    ('trx("orders").where({ id }).delete()', "delete"),
+    ('this.knex("orders").insert(row)', "insert"),
+    ('knex.from("orders").where({ id }).del()', "del"),
+    ('knex.insert(row).into("orders")', "insert"),
+    # Kysely
+    ('db.deleteFrom("orders").where("id", "=", id).execute()', "delete"),
+    ('db.insertInto("orders").values(row).execute()', "insertInto"),
+    # Supabase
+    ('supabase.from("orders").delete().eq("id", id)', "delete"),
+    ('supabaseAdmin.from("orders").insert(row).select()', "insert"),
+])
+def test_query_builder_writes_name_the_table(call, verb):
+    result = _analyze("svc.ts", f"async function f(db, trx, id, row) {{ await {call}; }}")
+    effects = _func(result, "f").side_effects
+    assert [(e.kind, e.op, e.detail, e.verb) for e in effects] == [("db", "write", "orders", verb)]
+
+
+@pytest.mark.parametrize("call, verb", [
+    ("db.delete(orders)", "delete"),
+    ("db.delete(orders).execute()", "delete"),
+    ("db.insert(row)", "insert"),
+])
+def test_a_lone_argument_is_a_write_but_not_taken_for_a_table(call, verb):
+    result = _analyze("svc.ts", f"async function f(db, row) {{ await {call}; }}")
+    effects = _func(result, "f").side_effects
+    assert [(e.kind, e.op, e.detail, e.verb) for e in effects] == [("db", "write", "", verb)]
+
+
+def test_a_query_builder_write_inside_a_transaction_is_seen():
+    result = _analyze("svc.ts", """
+        async function f(db, id) {
+          await db.transaction(async (tx) => { await tx.delete(orders).where(eq(orders.id, id)); });
+        }
+    """)
+    assert _effects(result, "f") == [("db", "write", "orders")]
+
+
+@pytest.mark.parametrize("call", [
+    "db.select().from(orders).where(eq(orders.id, id))",
+    'knex("orders").where({ id }).first()',
+    'knex.select("*").from("orders")',
+    'db.selectFrom("orders").selectAll().execute()',
+    'supabase.from("orders").select("*")',
+])
+def test_query_builder_reads_stay_reads(call):
+    result = _analyze("svc.ts", f"async function f(db, id) {{ await {call}; }}")
+    assert _effects(result, "f") == [("db", "read", "orders")]
+
+
+def test_a_knex_instance_with_another_name_is_a_query_builder():
+    result = _analyze("svc.js", """
+        const store = require("knex")({ client: "pg" });
+        async function f(id) { await store("orders").del().where({ id }); }
+    """)
+    assert _effects(result, "f") == [("db", "write", "orders")]
+
+
+@pytest.mark.parametrize("call", [
+    "cache.delete(id)",
+    "dbCache.delete(id)",
+    "new Map().delete(id)",
+    'hash.update("orders")',
+    'Array.from("orders").map(String)',
+    'supabase.storage.from("orders").list()',
+    "db.update",
+    "db.close()",
+])
+def test_calls_that_only_look_like_a_query_builder_have_no_effect(call):
+    result = _analyze("svc.js", f"function f(db, id) {{ return {call}; }}")
+    assert _effects(result, "f") == []
+
+
 def test_payment_sdk_packages_are_side_effects():
     result = _analyze("pay.js", """
         const Mollie = require("@mollie/api-client");

@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from legacy2mcp.analysis.analyzers.abl.analyzer import AblUnit
     from legacy2mcp.analysis.analyzers.php.analyzer import PhpUnit
     from legacy2mcp.analysis.analyzers.vb6.project import Vb6Unit
+    from legacy2mcp.analysis.analyzers.vb6.queries import SavedQuery
 
 
 @dataclass
@@ -104,6 +105,8 @@ class FileResult:
     abl: AblUnit | None = None
     # VB6 and VBA: the same, until `link_vb6`.
     vb6: Vb6Unit | None = None
+    # A saved Access query, until then too.
+    saved_query: SavedQuery | None = None
 
 
 class Analyzer(Protocol):

@@ -15,6 +15,9 @@ bearer token the HTTP request carried (see http_auth.py). It is "unknown"
 when no role applies, which is every call when no `authorization` block
 is configured.
 
+A call refused with "Unknown tool" never starts, so it gets a single
+`tool_call_denied` line with the reason and without the arguments.
+
 A tool that handles sensitive values has its arguments passed through
 `redact_arguments` first. The HL7 adapter uses this for patient identifiers
 and whole messages.
@@ -33,6 +36,16 @@ import jsonschema
 
 REDACTED = "[redacted]"
 UNDECLARED = "[undeclared]"
+MAX_DENIED_NAME = 200
+AUDIT_WRITE_ERROR = "Audit log write failed."
+CALL_RAN_AUDIT_ERROR = "The call ran but couldn't be audit-logged; don't retry it."
+
+
+class AuditWriteError(OSError):
+    """An audit record could not be appended."""
+
+    def __init__(self, message: str = AUDIT_WRITE_ERROR) -> None:
+        super().__init__(message)
 
 
 def redact_arguments(
@@ -73,9 +86,12 @@ class AuditLogger:
         if not self.enabled:
             return
         line = json.dumps(record, default=str)
-        with self._lock:
-            with open(self.path, "a", encoding="utf-8") as f:
-                f.write(line + "\n")
+        try:
+            with self._lock:
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+        except OSError as exc:
+            raise AuditWriteError() from exc
 
     def log_call_start(self, tool_name: str, arguments: dict[str, Any], identity: str = "unknown") -> float:
         started_at = time.time()
@@ -90,17 +106,36 @@ class AuditLogger:
         )
         return started_at
 
-    def log_call_success(self, tool_name: str, started_at: float, identity: str = "unknown") -> None:
-        now = time.time()
+    def log_call_denied(self, tool_name: str, reason: str, identity: str = "unknown") -> None:
+        """A call refused before it started. The arguments are left out: a tool
+        that isn't registered has no schema to say which values are sensitive.
+        A long name is cut, since the caller may have made it up."""
+        if len(tool_name) > MAX_DENIED_NAME:
+            tool_name = tool_name[:MAX_DENIED_NAME] + "..."
         self._write(
             {
-                "event": "tool_call_success",
+                "event": "tool_call_denied",
                 "tool": tool_name,
                 "identity": identity,
-                "duration_ms": round((now - started_at) * 1000, 2),
-                "timestamp": now,
+                "reason": reason,
+                "timestamp": time.time(),
             }
         )
+
+    def log_call_success(self, tool_name: str, started_at: float, identity: str = "unknown") -> None:
+        now = time.time()
+        try:
+            self._write(
+                {
+                    "event": "tool_call_success",
+                    "tool": tool_name,
+                    "identity": identity,
+                    "duration_ms": round((now - started_at) * 1000, 2),
+                    "timestamp": now,
+                }
+            )
+        except AuditWriteError as exc:
+            raise AuditWriteError(CALL_RAN_AUDIT_ERROR) from exc
 
     def log_call_error(self, tool_name: str, started_at: float, error: str, identity: str = "unknown") -> None:
         now = time.time()

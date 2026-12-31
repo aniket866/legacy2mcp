@@ -212,7 +212,7 @@ The full walkthrough is in the [analyze guide](docs/analyze.md) and the [CLI gui
 | **PHP** | Laravel (routes, Artisan, scheduler), Symfony (attributes, annotations), plain PHP pages |
 | **ColdFusion (CFML)** | `.cfm` pages, remote CFC methods, ColdBox, FW/1 |
 | **VB.NET** | ASP.NET MVC / Web API controllers, WebForms code-behind, `Web.config` authorization, ADO.NET, Entity Framework, typed DataSets, `HttpWebRequest`/`WebClient`/`HttpClient`, `SmtpClient`, MSMQ |
-| **VB6 / VBA** | Exported `.bas`, `.cls` and `.frm` files: form and workbook events, macros, ADO, DAO, Access `DoCmd`, `FileSystemObject`, Outlook/CDO, `MSXML2`, `Shell`, DLL calls |
+| **VB6 / VBA** | Exported `.bas`, `.cls` and `.frm` files: form and workbook events, macros, ADO, DAO, Access `DoCmd` and saved queries, `FileSystemObject`, Outlook/CDO, `MSXML2`, `Shell`, DLL calls |
 | **Oracle PL/SQL** | Packages, ORDS REST handlers, Oracle Scheduler, `DBMS_JOB` |
 | **T-SQL (SQL Server)** | Stored procedures, functions, triggers, SQL Server Agent jobs |
 | **Classic ASP** | `.asp` pages and `#include`d modules, ADO, CDO, `MSXML2` |
@@ -253,7 +253,7 @@ See the [security model](docs/security.md) and [Data flow and privacy](docs/secu
 ## Community and contributing
 
 - **OWASP Slack:** [`#project-legacy2mcp`](https://owasp.org/slack/invite)
-- **Issues:** good starting points are labelled [`good first issue`](https://github.com/OWASP/legacy2mcp/labels/good%20first%20issue). To add a legacy system, see [adding an adapter](docs/adding-an-adapter.md), [adding an analyzer](docs/adding-an-analyzer.md) and the [`legacy-tech`](https://github.com/OWASP/legacy2mcp/labels/legacy-tech) issues.
+- **Issues:** good starting points are labelled [`good first issue`](https://github.com/OWASP/legacy2mcp/labels/good%20first%20issue). Want a new system connected? Pick one from the [connector catalog](docs/connectors.md) (about 600 systems) and propose it on [#644](https://github.com/OWASP/legacy2mcp/issues/644). To add a legacy system, see [adding an adapter](docs/adding-an-adapter.md), [adding an analyzer](docs/adding-an-analyzer.md) and the [`legacy-tech`](https://github.com/OWASP/legacy2mcp/labels/legacy-tech) issues.
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md)
 - **Docs:** [How it works](docs/how-it-works.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 

@@ -383,6 +383,115 @@ def test_a_set_or_declare_without_a_write_stays_unclassified(sql):
 
 
 @pytest.mark.parametrize("sql, expected", [
+    ("SELECT 1\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("select id from audit\r\n  delete from orders where id = 1", ("write", "orders", "DELETE")),
+    ("SELECT id FROM audit DELETE FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT id FROM audit -- list\nUPDATE orders SET paid = 1", ("write", "orders", "UPDATE")),
+    ("SELECT 1\nDELETE TOP (10) FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT id FROM orders FOR UPDATE\nUPDATE orders SET paid = 1", ("write", "orders", "UPDATE")),
+    ("SELECT id FROM audit -- clean up all\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT id FROM audit /* first, */\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT id FROM audit -- purge all\nEXEC purge_orders", ("unknown", "purge_orders", "EXEC")),
+    ("SELECT 'a, -- b'\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT id, 'x'\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT 1\nINSERT audit EXEC list_orders", ("write", "INSERT", "INSERT")),
+    ("SET NOCOUNT ON\nINSERT #t EXEC load_rows\nSELECT * FROM #t", ("write", "INSERT", "INSERT")),
+    ("SET NOCOUNT ON INSERT audit (id, name) EXEC list_orders", ("write", "INSERT", "INSERT")),
+    ("SELECT id FROM #old DELETE FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT id FROM audit WHERE kind = 'x'\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT id FROM audit\nTRUNCATE TABLE orders", ("write", "orders", "TRUNCATE")),
+    ("SELECT id FROM a UNION SELECT id FROM b\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("WITH s AS (SELECT 1 AS id) SELECT id FROM s\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT id FROM [audit log]\nDELETE FROM [orders]", ("write", "orders", "DELETE")),
+    ("SELECT REPLACE(name, 'a', 'b') FROM audit\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT id FROM audit\nEXEC purge_orders @days = 30", ("unknown", "purge_orders", "EXEC")),
+    # the most dangerous one, wherever it is
+    ("SELECT 1\nINSERT INTO audit VALUES (1)\nDELETE FROM orders\nSELECT 2", ("write", "orders", "DELETE")),
+    ("SELECT * INTO backup FROM audit\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("SELECT 1; SELECT 2\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("USE shop\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    ("USE [my shop] DELETE FROM orders", ("write", "orders", "DELETE")),
+    ("use shop\nset nocount on\nupdate orders set paid = 1", ("write", "orders", "UPDATE")),
+    ("USE shop\nSELECT 1\nEXEC purge_orders", ("unknown", "purge_orders", "EXEC")),
+    # the DELETE is the procedure's body
+    ("USE shop\nCREATE PROCEDURE p AS DELETE FROM b", ("write", "CREATE", "CREATE")),
+])
+def test_a_write_after_a_query_or_use_needs_no_semicolon(sql, expected):
+    assert sql_effect(sql) == expected
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT id\nFROM orders\nFOR UPDATE",
+    "SELECT id FROM orders FOR\n  UPDATE OF orders",
+    "SELECT id FROM orders -- then\n-- DELETE FROM orders",
+    "SELECT id FROM orders WHERE note = '\nDELETE FROM orders'",
+    'SELECT "\nDELETE FROM orders" FROM orders',
+    "SELECT id FROM orders WHERE id IN (\nSELECT id FROM b)",
+    # functions, names and hints that share a write's keyword
+    "SELECT id,\nREPLACE (name, 'a', 'b') FROM orders UNION SELECT 1, 'x'",
+    "SELECT TRUNCATE (price, 2) total",
+    "SELECT a.id FROM orders a INNER MERGE JOIN b ON a.id = b.id UNION SELECT 1",
+    "SELECT id,\ndelete\nFROM orders",
+    "SELECT DELETE FROM orders",
+    "SELECT id, -- don't\ndelete\nFROM orders",
+    "SELECT id FROM orders FOR\n\n  UPDATE\nUNION SELECT 1 SET",
+    "SELECT id AS [TO DELETE FROM LIST] FROM orders",
+    "SELECT id FROM orders # then DELETE FROM b by hand",
+    "SELECT o.delete, @update FROM orders o",
+    # prose
+    "Select rows to delete from the list",
+    "Select a file, then update the set",
+])
+def test_a_query_with_a_write_keyword_in_it_is_still_a_read(sql):
+    assert sql_effect(sql)[0] == "read"
+
+
+@pytest.mark.parametrize("text", [
+    "USE shop",
+    "USE shop\nSELECT id FROM orders",
+    "USE shop -- DELETE FROM orders",
+    "Use the form to delete from the list",
+    "Use this to update the set",
+    "Use your keyboard\nDelete from the list",
+])
+def test_use_without_a_write_stays_unclassified(text):
+    assert sql_effect(text) is None
+
+
+@pytest.mark.parametrize("sql, expected", [
+    (r"\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    (r"SELECT 1\r\n\tDELETE FROM orders", ("write", "orders", "DELETE")),
+    (r"SET NOCOUNT ON\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    (r"-- old ones\nDELETE FROM orders", ("write", "orders", "DELETE")),
+    (r"SELECT\nid\nFROM\norders", ("read", "orders", "SELECT")),
+    (r"SELECT id FROM orders WHERE note = 'a\nDELETE FROM b'", ("read", "orders", "SELECT")),
+    (r"EXEC purge_orders -- see C:\new\docs", ("unknown", "purge_orders", "EXEC")),
+    (r"SELECT id FROM orders -- a\\nDELETE FROM b", ("read", "orders", "SELECT")),
+])
+def test_a_line_break_written_as_an_escape_is_whitespace(sql, expected):
+    assert sql_effect(sql) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "SELECT 1 " + "\nUPDATE a" * 20_000,
+    "SELECT 1 " + "INSERT a " * 20_000,
+    "SELECT 1 " + "\nMERGE a" * 20_000,
+    "SELECT 1 " + "update a set b = 1 " * 10_000,
+    "SELECT 1 " + "EXEC a " * 20_000,
+    "SELECT " + "REPLACE (a), " * 20_000,
+    "SELECT " + "[a DELETE " * 20_000,
+    "SELECT 1" + " " * 100_000 + "UPDATE" + " " * 100_000,
+    "USE " + "a." * 50_000,
+    "SELECT " + "(" * 50_000,
+    "\\" * 100_000,
+])
+def test_a_long_query_with_many_write_keywords_is_read_quickly(text):
+    start = time.process_time()
+    sql_effect(text)
+    assert time.process_time() - start < 5
+
+
+@pytest.mark.parametrize("sql, expected", [
     ("CALL purge_orders()", ("unknown", "purge_orders", "CALL")),
     ("call shop.purge_orders(%s, %s)", ("unknown", "shop.purge_orders", "CALL")),
     ("call purge(1)", ("unknown", "purge", "CALL")),
@@ -505,6 +614,9 @@ def test_a_route_that_calls_a_stored_procedure_is_not_exposed_by_default(tmp_pat
     "BEGIN; DELETE FROM orders; COMMIT",
     "SET search_path TO shop; UPDATE orders SET paid = 1",
     "SET NOCOUNT ON DELETE FROM orders",
+    "SELECT 1\\nDELETE FROM orders",
+    "USE shop\\nDELETE FROM orders",
+    "\\nDELETE FROM orders",
 ])
 def test_a_javascript_route_with_a_write_after_begin_or_set_is_not_exposed_by_default(tmp_path, sql):
     pytest.importorskip("tree_sitter_javascript")
@@ -531,6 +643,11 @@ def test_a_javascript_route_with_a_write_after_begin_or_set_is_not_exposed_by_de
     'db.none("DELETE FROM orders")',
     "sql`DELETE FROM orders`",
     "prisma.$queryRaw`DELETE FROM orders RETURNING id`",
+    "db.delete(orders).where(eq(orders.id, 1))",
+    'knex("orders").del().where({ id: 1 })',
+    'trx("orders").where({ id: 1 }).del()',
+    'db.deleteFrom("orders").execute()',
+    'supabase.from("orders").delete().eq("id", 1)',
 ])
 def test_a_javascript_route_that_deletes_through_any_sql_library_is_not_exposed_by_default(tmp_path, call):
     pytest.importorskip("tree_sitter_javascript")
@@ -548,6 +665,8 @@ def test_a_javascript_route_that_deletes_through_any_sql_library_is_not_exposed_
     "SELECT * INTO [Order Archive] FROM orders",
     "SELECT * INTO [dbo].[Order Archive] FROM orders",
     "SELECT 1; DELETE FROM orders",
+    "SELECT 1\\nDELETE FROM orders",
+    "SELECT 1 EXEC purge_orders",
 ])
 def test_a_route_with_a_hidden_write_is_not_exposed_by_default(tmp_path, sql):
     repo = tmp_path / "repo"

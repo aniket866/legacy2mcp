@@ -300,7 +300,7 @@ async def test_path_param_value_is_percent_encoded(monkeypatch):
     assert seen["url"] == f"{BASE_URL}/items/a%2Fb%3Fx%3D1%23f"
 
 
-@pytest.mark.parametrize("value", ["", ".", ".."])
+@pytest.mark.parametrize("value", ["", ".", "..", "../secret", "docs/../../secret", "docs/..", "..\\secret"])
 async def test_path_param_rejects_dot_segments_and_empty(value):
     adapter = RestAdapter("rest", RestAdapterSettings.model_validate({
         "base_url": BASE_URL,
